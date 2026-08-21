@@ -1,0 +1,396 @@
+#!/usr/bin/env python3
+"""WordPress(kirinz.tokyo) の ACF から静的LPを生成する。
+
+theme/original/page-newtemp-lp03.php の出力ロジックを移植したもの。
+PHPテンプレートを変更したら、こちらも合わせて更新すること。
+
+生成物: index.html （画像は --localize 指定時のみ images/ に取り込む）
+"""
+
+import argparse
+import html
+import json
+import re
+import sys
+import urllib.request
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+
+API = "https://kirinz.tokyo/modecon/wp-json/wp/v2/pages?slug=manga"
+ROOT = Path(__file__).resolve().parent.parent
+JST = timezone(timedelta(hours=9))
+
+# 静的サイトのフッターリンク。PHP版の home_url() 相当を固定値に置き換える。
+SITE_URL = "https://newmanga-academy.contentsx.jp/"
+
+
+def fetch_acf():
+    req = urllib.request.Request(API, headers={"User-Agent": "newmanga-academy-build"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        data = json.load(r)
+    if not data:
+        sys.exit("ERROR: WP API がページを返さなかった (slug=manga)")
+    page = data[0]
+    acf = page.get("acf")
+    if not acf:
+        sys.exit("ERROR: acf フィールドが REST に出ていない")
+    return page, acf
+
+
+def esc(v):
+    """PHP の esc_attr / esc_html 相当。"""
+    return html.escape(str(v or ""), quote=True)
+
+
+def truthy(v):
+    """ACF は未設定を False / '' / None で返すため、PHP の真偽判定に寄せる。"""
+    return bool(v) and v not in ("", "0", False)
+
+
+def rows(acf, key):
+    v = acf.get(key)
+    return v if isinstance(v, list) else []
+
+
+def render_manga_carousel(acf, arrow_color):
+    """PHP の include_manga_carousel() 相当。"""
+    works = rows(acf, "lp03_manga_works")
+    title_en = acf.get("lp03_manga_title_en") or ""
+    title_ja = acf.get("lp03_manga_title_ja") or ""
+
+    out = ['<section class="lp03-section lp03-manga-section">']
+    if title_en or title_ja:
+        out.append('<div class="manga-section__title">')
+        if title_en:
+            out.append(f'<span class="manga-section__title-en">{esc(title_en)}</span>')
+        if title_ja:
+            out.append(f'<span class="manga-section__title-ja">{esc(title_ja)}</span>')
+        out.append("</div>")
+
+    out.append('<div class="manga-carousel">')
+    out.append('<div class="manga-carousel__track">')
+    for i, w in enumerate(works):
+        out.append(f'<div class="manga-carousel__slide" data-work="{i}">')
+        out.append('<div class="manga-card">')
+        if truthy(w.get("manga_thumbnail")):
+            out.append('<div class="manga-card__thumb">')
+            out.append(f'<img src="{esc(w["manga_thumbnail"])}" alt="">')
+            out.append("</div>")
+        if truthy(w.get("manga_title")):
+            out.append(f'<p class="manga-card__title">{esc(w["manga_title"])}</p>')
+        out.append("</div></div>")
+    out.append("</div>")
+    out.append(
+        f'<button class="manga-carousel__arrow manga-carousel__arrow--prev" '
+        f'style="color: {esc(arrow_color)}">&#10094;</button>'
+    )
+    out.append(
+        f'<button class="manga-carousel__arrow manga-carousel__arrow--next" '
+        f'style="color: {esc(arrow_color)}">&#10095;</button>'
+    )
+    out.append("</div></section>")
+
+    # ビューア用データ。PHP版と同じく JSON をそのまま埋め込む。
+    works_data = []
+    for w in works:
+        pages = [p.get("manga_page_image") for p in (w.get("manga_pages") or [])]
+        works_data.append({"bg": w.get("manga_bg_image") or "", "pages": [p for p in pages if p]})
+    payload = json.dumps(works_data, ensure_ascii=False).replace("</", "<\\/")
+    out.append(f'<script type="application/json" id="manga-works-data">{payload}</script>')
+    return "\n".join(out)
+
+
+def render_sections(acf, arrow_color):
+    """メインビジュアル + LP画像セクション + 漫画カルーセル挿入。"""
+    out = []
+    # --- メインビジュアル (section-0) ---
+    out.append('<section id="lp03-section-0" class="lp03-section"><div class="mv_inner">')
+    if truthy(acf.get("lp03_mv_video")):
+        out.append(f'<video width="100%" src="{esc(acf["lp03_mv_video"])}" muted autoplay loop playsinline></video>')
+    elif truthy(acf.get("lpmovie")):
+        out.append(f'<video width="100%" src="{esc(acf["lpmovie"])}" muted autoplay loop playsinline></video>')
+    elif truthy(acf.get("lpimg")):
+        out.append(f'<img src="{esc(acf["lpimg"])}" alt="">')
+    out.append("</div></section>")
+
+    btn_anim = acf.get("lp03_btn_animation") or "none"
+    anim_cls = f" lp03-anim-{btn_anim}" if btn_anim and btn_anim != "none" else ""
+    try:
+        manga_position = int(acf.get("lp03_manga_position") or 0)
+    except (TypeError, ValueError):
+        manga_position = 0
+
+    manga_inserted = False
+    section_index = 1
+    for row in rows(acf, "lp02imgs"):
+        img = row.get("lp02img") or ""
+        out.append(f'<section id="lp03-section-{section_index}" class="lp03-section">')
+        if truthy(row.get("line_url")):
+            out.append(
+                f'<a id="delay-link" class="line-btn{anim_cls}" data-cats="lineFriendsFollowLink" '
+                f'target="_blank" rel="noopener noreferrer" href="{esc(row["line_url"])}">'
+                f'<img src="{esc(img)}" alt=""></a>'
+            )
+        elif truthy(row.get("lp02imglink")):
+            out.append(f'<a href="{esc(row["lp02imglink"])}"><img src="{esc(img)}" alt=""></a>')
+        elif truthy(row.get("youtube_iframe")):
+            # 管理画面で入力された iframe をそのまま出力する（PHP版と同じ挙動）
+            out.append(f'<div class="lp03-video-wrap">{row["youtube_iframe"]}</div>')
+        elif truthy(row.get("lp03_mp4_video")):
+            out.append(
+                f'<div class="lp03-video-wrap"><video width="100%" '
+                f'src="{esc(row["lp03_mp4_video"])}" controls playsinline></video></div>'
+            )
+        else:
+            out.append(f'<img src="{esc(img)}" alt="">')
+        out.append("</section>")
+
+        if manga_position > 0 and section_index == manga_position and not manga_inserted and rows(acf, "lp03_manga_works"):
+            manga_inserted = True
+            out.append(render_manga_carousel(acf, arrow_color))
+        section_index += 1
+
+    if not manga_inserted and rows(acf, "lp03_manga_works"):
+        out.append(render_manga_carousel(acf, arrow_color))
+    return "\n".join(out)
+
+
+def render_nav(acf):
+    navs = rows(acf, "lp03_nav_buttons")
+    if not navs:
+        return ""
+    out = ['<nav class="lp03-sidebar__nav"><ul>']
+    for i, n in enumerate(navs):
+        target = n.get("nav_btn_target") if truthy(n.get("nav_btn_target")) else i
+        label = n.get("nav_btn_label") or ""
+        out.append("<li>")
+        out.append(
+            f'<a href="#lp03-section-{esc(target)}" class="lp03-nav-btn" data-section="{esc(target)}">'
+        )
+        if truthy(n.get("nav_btn_image")):
+            out.append(f'<img src="{esc(n["nav_btn_image"])}" alt="{esc(label)}" class="lp03-nav-btn__img">')
+            if truthy(n.get("nav_btn_image_active")):
+                out.append(
+                    f'<img src="{esc(n["nav_btn_image_active"])}" alt="{esc(label)}" '
+                    f'class="lp03-nav-btn__img--active">'
+                )
+        else:
+            out.append(f"<span>{esc(label)}</span>")
+        out.append("</a></li>")
+    out.append("</ul></nav>")
+    return "\n".join(out)
+
+
+def build(acf, page):
+    arrow_color = acf.get("lp03_manga_arrow_color") or "#333333"
+    btn_anim = acf.get("lp03_btn_animation") or "none"
+    anim_cls = f" lp03-anim-{btn_anim}" if btn_anim and btn_anim != "none" else ""
+
+    logo = acf.get("lp03_logo") or ""
+    header_logo = acf.get("lp03_header_logo") or logo
+    entry_btn = acf.get("lp03_entry_btn_image") or ""
+    header_entry = acf.get("lp03_header_entry_image") or entry_btn
+    entry_url = acf.get("thanksurl") or ""
+    line_url = acf.get("lp03_line_url") or ""
+    line_btn = acf.get("lp03_line_btn_image") or ""
+    slugname = acf.get("slugname") or ""
+    site_name = re.sub(r"<[^>]+>", "", page.get("title", {}).get("rendered", "")) or "ニューマンガアカデミー"
+
+    # --- 背景 ---
+    bg = ""
+    if truthy(acf.get("lp03_bg_image")):
+        scroll_cls = "lp03-bg--scroll" if truthy(acf.get("lp03_bg_scroll")) else ""
+        bg = (
+            f'<div class="lp03-bg pconly {scroll_cls}" '
+            f'style="background-image: url(\'{esc(acf["lp03_bg_image"])}\');"></div>'
+        )
+
+    # --- ヘッダーのエントリーボタン ---
+    header_entry_html = ""
+    if line_url:
+        if header_entry:
+            inner = f'<img src="{esc(header_entry)}" alt="エントリー">'
+        elif line_btn:
+            inner = f'<img src="{esc(line_btn)}" alt="エントリー">'
+        else:
+            inner = "<span>エントリー</span>"
+        header_entry_html = (
+            f'<a href="{esc(line_url)}" class="lp03-header__entry-link" data-cats="lineFriendsFollowLink" '
+            f'target="_blank" rel="noopener noreferrer" '
+            f"onClick=\"gtag('event','click',{{'event_category':'{esc(slugname)}',"
+            f"'event_label':'header_entry','value':'1'}});\">{inner}</a>"
+        )
+
+    # --- サイドバーのエントリーボタン ---
+    sidebar_entry = ""
+    if entry_url:
+        inner = f'<img src="{esc(entry_btn)}" alt="エントリー">' if entry_btn else "<span>エントリー</span>"
+        sidebar_entry = (
+            f'<a href="{esc(entry_url)}" class="lp03-sidebar__entry-link{anim_cls}" '
+            f"onClick=\"gtag('event','click',{{'event_category':'{esc(slugname)}',"
+            f"'event_label':'sidebar_entry','value':'1'}});\">{inner}</a>"
+        )
+
+    # --- 固定LINEボタン ---
+    fixed_line = ""
+    if line_btn and line_url:
+        fixed_line = (
+            f'<div class="lp03-fixed-line"><a href="{esc(line_url)}" class="lp03-fixed-line__link{anim_cls}" '
+            f'data-cats="lineFriendsFollowLink" target="_blank" rel="noopener noreferrer" '
+            f"onClick=\"gtag('event','click',{{'event_category':'{esc(slugname)}',"
+            f"'event_label':'fixed_line','value':'1'}});\">"
+            f'<img src="{esc(line_btn)}" alt="LINEで詳しく見る"></a></div>'
+        )
+    elif truthy(acf.get("floatbtn")):
+        fixed_line = (
+            f'<div class="lp03-fixed-line"><a href="{esc(entry_url)}" class="lp03-fixed-line__link{anim_cls}" '
+            f"onClick=\"gtag('event','click',{{'event_category':'{esc(slugname)}',"
+            f"'event_label':'fixed_line','value':'1'}});\">"
+            f'<img src="{esc(acf["floatbtn"])}" alt=""></a></div>'
+        )
+
+    # --- LINE誘導リンク（ページ末尾） ---
+    induction = ""
+    if truthy(acf.get("is__induction_link")) and truthy(acf.get("induction_link")):
+        induction = (
+            f'<a href="{esc(acf["induction_link"])}" class="btn_line" data-cats="lineFriendsFollowLink">'
+            f'{esc(acf.get("induction_text") or "")}</a>'
+        )
+
+    bg_color_style = ""
+    if truthy(acf.get("color")):
+        bg_color_style = f"<style>html {{ background: #{esc(acf['color'])}; }}</style>"
+
+    year = datetime.now(JST).year
+    sections = render_sections(acf, arrow_color)
+    nav = render_nav(acf)
+    # 管理画面で入力された追加タグ（現在は空だが運用で使われる可能性がある）
+    extra_tag = acf.get("tag") or ""
+    ad_script = acf.get("l_ad_script") or ""
+
+    return f"""<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=2.0, user-scalable=yes" />
+<title>{esc(site_name)}</title>
+<link rel="stylesheet" type="text/css" href="/css/style_temp03.css">
+{bg_color_style}
+<script type="text/javascript">
+(function(c,l,a,r,i,t,y){{c[a]=c[a]||function(){{(c[a].q=c[a].q||[]).push(arguments)}};
+t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;
+y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);}})(window,document,"clarity","script","mq218izwpy");
+</script>
+<script src="https://ajax.googleapis.com/ajax/libs/jquery/3.5.1/jquery.min.js"></script>
+<!-- Global site tag (gtag.js) - Google Analytics -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=UA-209088333-1"></script>
+<script>
+window.dataLayer = window.dataLayer || [];
+function gtag() {{ dataLayer.push(arguments); }}
+gtag('js', new Date());
+gtag('config', 'UA-209088333-1');
+</script>
+<!-- X conversion tracking base code -->
+<script>
+!function(e,t,n,s,u,a){{e.twq||(s=e.twq=function(){{s.exe?s.exe.apply(s,arguments):s.queue.push(arguments);
+}},s.version='1.1',s.queue=[],u=t.createElement(n),u.async=!0,u.src='https://static.ads-twitter.com/uwt.js',
+a=t.getElementsByTagName(n)[0],a.parentNode.insertBefore(u,a))}}(window,document,'script');
+twq('config','o3evd');
+</script>
+<script type="text/javascript">
+  twq('event', 'tw-o3evd-rabtz', {{ conversion_id: null, email_address: null, phone_number: null }});
+</script>
+{extra_tag}
+<script src="https://l-tra.com/lp/ltrack_lp.js"></script>
+</head>
+
+<body id="totop" class="newlp3-body">
+{ad_script}
+
+<!-- ===== PC固定ヘッダー ===== -->
+<header class="lp03-header">
+  <div class="lp03-header__inner">
+    <div class="lp03-header__logo">
+      {f'<img src="{esc(header_logo)}" alt="{esc(site_name)}">' if header_logo else ''}
+    </div>
+    <div class="lp03-header__entry">{header_entry_html}</div>
+  </div>
+</header>
+
+<!-- ===== PC背景 ===== -->
+{bg}
+
+<!-- ===== PCレイアウト ===== -->
+<div class="lp03-wrapper">
+  <aside class="lp03-sidebar pconly">
+    <div class="lp03-sidebar__inner">
+      <div class="lp03-sidebar__logo">
+        {f'<img src="{esc(logo)}" alt="{esc(site_name)}">' if logo else ''}
+      </div>
+      {nav}
+      <div class="lp03-sidebar__entry">{sidebar_entry}</div>
+    </div>
+  </aside>
+
+  <main class="lp03-main">
+    <div class="lp03-phone-frame">
+      <article class="lp03-content">
+{sections}
+      </article>
+
+      <!-- LINEボタン着地用プレースホルダー -->
+      <div class="lp03-line-placeholder"></div>
+
+      <footer class="lp03-footer">
+        <section class="footer_menu">
+          <ul>
+            <li><a href="https://contact-form.jp">お問い合わせ</a></li>
+            <li><a href="{SITE_URL}privacy-policycontentsx">個人情報保護方針</a></li>
+            <li><a href="https://kirinz.tokyo/modecon/tokuteisyouhou/">特定商法に基づく表示</a></li>
+            <li><a href="https://contentsx.jp/company" target="_blank">会社概要(ContentsX株式会社)</a></li>
+          </ul>
+        </section>
+        <section id="copyright">
+          <p>Copyright &copy;  {year}ContentsX株式会社 All rights reserved.</p>
+        </section>
+      </footer>
+    </div>
+  </main>
+</div>
+
+{fixed_line}
+
+<!-- 漫画ビューア ポップアップ -->
+<div id="manga-viewer-overlay" class="manga-viewer-overlay" style="display:none;">
+  <div class="manga-viewer-overlay__bg"></div>
+  <div class="manga-viewer__container">
+    <button class="manga-viewer__close">&times;</button>
+    <div class="manga-viewer__track"></div>
+    <button class="manga-viewer__arrow manga-viewer__arrow--prev" style="color: {esc(arrow_color)}">&#10094;</button>
+    <button class="manga-viewer__arrow manga-viewer__arrow--next" style="color: {esc(arrow_color)}">&#10095;</button>
+    <div class="manga-viewer__counter"><span class="manga-viewer__current">1</span> / <span class="manga-viewer__total">1</span></div>
+  </div>
+</div>
+
+<script src="/js/lp.js"></script>
+{induction}
+</body>
+</html>
+"""
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default=str(ROOT / "index.html"))
+    args = ap.parse_args()
+
+    page, acf = fetch_acf()
+    html_out = build(acf, page)
+    Path(args.out).write_text(html_out, encoding="utf-8")
+    print(f"built: {args.out} ({len(html_out)} bytes)")
+    print(f"  LP画像: {len(rows(acf, 'lp02imgs'))}件 / ナビ: {len(rows(acf, 'lp03_nav_buttons'))}件 / 漫画: {len(rows(acf, 'lp03_manga_works'))}作品")
+
+
+if __name__ == "__main__":
+    main()
