@@ -4,14 +4,18 @@
 theme/original/page-newtemp-lp03.php の出力ロジックを移植したもの。
 PHPテンプレートを変更したら、こちらも合わせて更新すること。
 
-生成物: index.html （画像は --localize 指定時のみ images/ に取り込む）
+生成物: index.html と images/ 配下の画像。
+既定でWP上の画像をリポジトリに取り込む（--no-localize で無効化）。
 """
 
 import argparse
+import hashlib
 import html
 import json
+import os
 import re
 import sys
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -35,6 +39,74 @@ def fetch_acf():
     if not acf:
         sys.exit("ERROR: acf フィールドが REST に出ていない")
     return page, acf
+
+
+WP_HOST = "kirinz.tokyo"
+MEDIA_EXT = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".mp4")
+
+
+def local_name(url):
+    """WPの画像URLから images/ 配下のファイル名を決める。
+
+    日本語ファイル名やアップロード年月の重複を避けるため、URLのハッシュを
+    接頭辞に付ける。拡張子は元のものを保つ。
+    """
+    path = urllib.parse.urlparse(url).path
+    stem, ext = os.path.splitext(os.path.basename(urllib.parse.unquote(path)))
+    stem = re.sub(r"[^0-9A-Za-z._-]+", "-", stem).strip("-") or "img"
+    digest = hashlib.sha1(url.encode("utf-8")).hexdigest()[:8]
+    return f"{digest}-{stem[:60]}{ext.lower()}"
+
+
+def localize_media(acf, images_dir, verbose=True):
+    """ACF内のWP画像URLを images/ 配下の相対パスへ差し替え、実体をDLする。
+
+    描画ロジックより手前で値を書き換えるので、レンダリング側は変更不要。
+    既にDL済みのファイルは再取得しない（日次ビルドの無駄打ちを避ける）。
+    """
+    images_dir.mkdir(parents=True, exist_ok=True)
+    mapping = {}
+
+    def walk(node):
+        if isinstance(node, dict):
+            return {k: walk(v) for k, v in node.items()}
+        if isinstance(node, list):
+            return [walk(v) for v in node]
+        if isinstance(node, str) and node.startswith("http") and WP_HOST in node:
+            if node.lower().split("?")[0].endswith(MEDIA_EXT):
+                if node not in mapping:
+                    mapping[node] = local_name(node)
+                return f"/images/{mapping[node]}"
+        return node
+
+    acf = walk(acf)
+
+    downloaded = skipped = failed = 0
+    for url, name in sorted(mapping.items(), key=lambda kv: kv[1]):
+        dest = images_dir / name
+        if dest.exists() and dest.stat().st_size > 0:
+            skipped += 1
+            continue
+        try:
+            # 日本語ファイル名はそのままだと urllib が ascii で送れないためエンコードする
+            parts = urllib.parse.urlsplit(url)
+            safe_url = urllib.parse.urlunsplit(
+                parts._replace(path=urllib.parse.quote(parts.path, safe="/%"))
+            )
+            req = urllib.request.Request(safe_url, headers={"User-Agent": "newmanga-academy-build"})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                dest.write_bytes(r.read())
+            downloaded += 1
+        except Exception as e:  # noqa: BLE001 - 1点の失敗でビルド全体を止めない
+            failed += 1
+            print(f"  WARN: 取得失敗 {url} ({e})", file=sys.stderr)
+
+    if verbose:
+        print(f"  画像: {len(mapping)}点 (新規DL {downloaded} / 既存 {skipped} / 失敗 {failed})")
+    if failed:
+        # 画像欠けに気付かないままデプロイするのを防ぐ
+        sys.exit(f"ERROR: 画像 {failed} 点の取得に失敗した")
+    return acf
 
 
 def esc(v):
@@ -383,9 +455,16 @@ twq('config','o3evd');
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / "index.html"))
+    ap.add_argument(
+        "--no-localize",
+        action="store_true",
+        help="画像をリポジトリに取り込まず、WP上のURLをそのまま参照する",
+    )
     args = ap.parse_args()
 
     page, acf = fetch_acf()
+    if not args.no_localize:
+        acf = localize_media(acf, ROOT / "images")
     html_out = build(acf, page)
     Path(args.out).write_text(html_out, encoding="utf-8")
     print(f"built: {args.out} ({len(html_out)} bytes)")
