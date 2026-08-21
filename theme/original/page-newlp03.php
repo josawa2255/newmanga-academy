@@ -182,7 +182,7 @@ $manga_position = get_field('lp03_manga_position') ? intval(get_field('lp03_mang
 
 	<!-- ===== PC背景 ===== -->
 	<?php if ($bg_image) : ?>
-		<div class="lp03-bg pconly <?php echo bg_image); ?>');">
+		<div class="lp03-bg pconly <?php echo $bg_scroll ? 'lp03-bg--scroll' : ''; ?>" style="background-image: url('<?php echo esc_url($bg_image); ?>');">
 		</div>
 	<?php endif; ?>
 
@@ -212,9 +212,9 @@ $manga_position = get_field('lp03_manga_position') ? intval(get_field('lp03_mang
 								<li>
 									<a href="#lp03-section-<?php echo $nav_target ? $nav_target : $nav_index; ?>" class="lp03-nav-btn" data-section="<?php echo $nav_target ? $nav_target : $nav_index; ?>">
 										<?php if ($nav_img) : ?>
-											<img src="<?php echo esc_url(nav_label); ?>" class="lp03-nav-btn__img">
+											<img src="<?php echo esc_url($nav_img); ?>" alt="<?php echo esc_attr($nav_label); ?>" class="lp03-nav-btn__img">
 											<?php if ($nav_img_active) : ?>
-												<img src="<?php echo esc_url(nav_label); ?>" class="lp03-nav-btn__img--active">
+												<img src="<?php echo esc_url($nav_img_active); ?>" alt="<?php echo esc_attr($nav_label); ?>" class="lp03-nav-btn__img--active">
 											<?php endif; ?>
 										<?php else : ?>
 											<span><?php echo esc_html($nav_label); ?></span>
@@ -283,7 +283,7 @@ $manga_position = get_field('lp03_manga_position') ? intval(get_field('lp03_mang
 							</section>
 
 							<?php // 指定位置に漫画カルーセルを挿入 ?>
-							<?php if ($manga_position > 0 && $section_index === manga_inserted && have_rows('lp03_manga_works')) : $manga_inserted = true; ?>
+							<?php if ($manga_position > 0 && $section_index === $manga_position && !$manga_inserted && have_rows('lp03_manga_works')) : $manga_inserted = true; ?>
 								<?php include_manga_carousel($manga_arrow_color); ?>
 							<?php endif; ?>
 
@@ -420,7 +420,7 @@ $manga_position = get_field('lp03_manga_position') ? intval(get_field('lp03_mang
 			var $fixedLine = $('.lp03-fixed-line');
 			var $placeholder = $('.lp03-line-placeholder');
 			if ($fixedLine.length && $placeholder.length) {
-				fixedLine.clone().removeClass('lp03-fixed-line').addClass('lp03-line-settled').css({position:'static',width:'100%'}).show());
+				$placeholder.append($fixedLine.clone().removeClass('lp03-fixed-line').addClass('lp03-line-settled').css({position:'static',width:'100%'}).show());
 				// プレースホルダー内のアニメーションを無効化
 				$placeholder.find('[class*="lp03-anim-"]').each(function() {
 					var cls = $(this).attr('class').match(/lp03-anim-\S+/);
