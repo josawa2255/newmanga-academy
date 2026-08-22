@@ -486,6 +486,58 @@ twq('config','o3evd');
 """
 
 
+def acf_from_config(cfg):
+    """lp-config.json を、描画関数が期待する ACF 相当の dict に変換する。
+
+    kirinz の WP を参照せずにビルドするための経路。画像は既に images/ 配下にあり、
+    設定ファイルには相対パス（/images/...）が入っている。
+    """
+    m = cfg.get("manga") or {}
+    return {
+        "lp03_logo": cfg.get("logo"),
+        "lp03_header_logo": cfg.get("header_logo"),
+        "lp03_entry_btn_image": cfg.get("entry_btn_image"),
+        "lp03_header_entry_image": cfg.get("header_entry_image"),
+        "lp03_line_btn_image": cfg.get("line_btn_image"),
+        "lp03_line_url": cfg.get("line_url"),
+        "thanksurl": cfg.get("entry_url"),
+        "lp03_btn_animation": cfg.get("btn_animation") or "none",
+        "lp03_bg_image": cfg.get("bg_image"),
+        "lp03_bg_scroll": bool(cfg.get("bg_scroll")),
+        "lp03_mv_video": cfg.get("mv_video"),
+        "lpimg": cfg.get("mv_image"),
+        "lp03_manga_title_en": m.get("title_en", ""),
+        "lp03_manga_title_ja": m.get("title_ja", ""),
+        "lp03_manga_position": m.get("position", 0),
+        "lp03_manga_arrow_color": m.get("arrow_color") or "#333333",
+        "lp03_manga_works": [],          # 共用WPから後で差し込む
+        "lp03_nav_buttons": [
+            {
+                "nav_btn_label": n.get("label", ""),
+                "nav_btn_image": n.get("image", ""),
+                "nav_btn_image_active": n.get("image_active", ""),
+                "nav_btn_target": n.get("target", i),
+            }
+            for i, n in enumerate(cfg.get("nav") or [])
+        ],
+        "lp02imgs": [
+            {
+                "lp02img": s.get("image", ""),
+                "lp02imglink": s.get("link", ""),
+                "line_url": s.get("line_url", ""),
+                "youtube_iframe": s.get("youtube_iframe", ""),
+            }
+            for s in (cfg.get("sections") or [])
+        ],
+        # 管理画面から任意タグを差し込む機能は静的版では持たない
+        "tag": "",
+        "l_ad_script": "",
+        "color": "",
+        "slugname": "",
+        "is__induction_link": False,
+    }
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / "index.html"))
@@ -497,17 +549,34 @@ def main():
     ap.add_argument(
         "--no-cms-works",
         action="store_true",
-        help="漫画事例を共用WPから取らず、kirinz側のACF値をそのまま使う",
+        help="漫画事例を共用WPから取らず、設定ファイル/ACFの値をそのまま使う",
+    )
+    ap.add_argument(
+        "--from-wp",
+        action="store_true",
+        help="lp-config.json を使わず、kirinz の WP から取得する（移行前の従来動作）",
     )
     args = ap.parse_args()
 
-    page, acf = fetch_acf()
+    config_path = ROOT / "lp-config.json"
+    if args.from_wp or not config_path.exists():
+        page, acf = fetch_acf()
+        src = "kirinz WP"
+    else:
+        cfg = json.loads(config_path.read_text(encoding="utf-8"))
+        acf = acf_from_config(cfg)
+        page = {"title": {"rendered": cfg.get("site_name") or "ニューマンガアカデミー"}}
+        src = "lp-config.json"
+    print(f"  データ元: {src}")
 
-    # 漫画事例は共用WPを正とする。kirinz側のACF値は背景画像だけ流用する。
+    # 漫画事例は共用WPを正とする。背景画像だけ元データの値を流用する。
     # localize_media より前に差し替えて、共用WPの画像もリポジトリに取り込む。
     if not args.no_cms_works:
-        old = rows(acf, "lp03_manga_works")
-        bg = (old[0].get("manga_bg_image") or "") if old else ""
+        if src == "lp-config.json":
+            bg = (json.loads(config_path.read_text(encoding="utf-8")).get("manga") or {}).get("bg_image", "")
+        else:
+            old = rows(acf, "lp03_manga_works")
+            bg = (old[0].get("manga_bg_image") or "") if old else ""
         acf["lp03_manga_works"] = fetch_manga_works(fallback_bg=bg)
 
     if not args.no_localize:

@@ -1,0 +1,129 @@
+{
+  "_comment": "LPの画像と並び順。画像は images/ に置き、ここでパスを指定する。編集後 tools/build-lp.py を実行するとindex.htmlが再生成される。",
+  "site_name": "ニューマンガアカデミー",
+  "line_url": "https://lin.ee/pnPQKT0e",
+  "entry_url": "",
+  "btn_animation": "pulse",
+  "logo": "/images/logo.png",
+  "header_logo": "/images/logo.png",
+  "entry_btn_image": "/images/bt_CTA_head.png",
+  "header_entry_image": "/images/bt_CTA_head.png",
+  "line_btn_image": "/images/bt_CTA_fixed_under.png",
+  "bg_image": "/images/04_pc_bg_v1.jpg",
+  "bg_scroll": true,
+  "mv_video": "",
+  "mv_image": "",
+  "manga": {
+    "title_en": "Ecample",
+    "title_ja": "バズフェス",
+    "position": 3,
+    "arrow_color": "#20cccc",
+    "bg_image": "/images/C02_example.jpg"
+  },
+  "nav": [
+    {
+      "label": "ニューマンガアカデミーとは",
+      "image": "/images/nav1-2.png",
+      "image_active": "",
+      "target": 0
+    },
+    {
+      "label": "こんなお悩みありませんか？",
+      "image": "/images/nav2-4.png",
+      "image_active": "",
+      "target": 4
+    },
+    {
+      "label": "3つの特徴",
+      "image": "/images/nav3-5.png",
+      "image_active": "",
+      "target": 5
+    },
+    {
+      "label": "漫画の作り方",
+      "image": "/images/nav4-6.png",
+      "image_active": "",
+      "target": 7
+    },
+    {
+      "label": "カリキュラム",
+      "image": "/images/nav5-7.png",
+      "image_active": "",
+      "target": 2
+    },
+    {
+      "label": "よくある質問",
+      "image": "/images/nav6-8.png",
+      "image_active": "",
+      "target": 9
+    }
+  ],
+  "sections": [
+    {
+      "image": "/images/section01-KV.jpg",
+      "link": "",
+      "line_url": "",
+      "youtube_iframe": ""
+    },
+    {
+      "image": "/images/section02-C01_about_color.jpg",
+      "link": "",
+      "line_url": "",
+      "youtube_iframe": ""
+    },
+    {
+      "image": "/images/section03-9.png",
+      "link": "",
+      "line_url": "",
+      "youtube_iframe": ""
+    },
+    {
+      "image": "/images/section04-C03_problem.jpg",
+      "link": "",
+      "line_url": "",
+      "youtube_iframe": ""
+    },
+    {
+      "image": "/images/section05-C04_benefit.jpg",
+      "link": "",
+      "line_url": "",
+      "youtube_iframe": ""
+    },
+    {
+      "image": "/images/section03-9.png",
+      "link": "https://l-tra.com/ad/LTRNMN9FQn",
+      "line_url": "",
+      "youtube_iframe": ""
+    },
+    {
+      "image": "/images/section07-C05_howto.jpg",
+      "link": "",
+      "line_url": "",
+      "youtube_iframe": ""
+    },
+    {
+      "image": "/images/section08-C06_curriculum.jpg",
+      "link": "",
+      "line_url": "",
+      "youtube_iframe": ""
+    },
+    {
+      "image": "/images/section09-C07_FAQ.jpg",
+      "link": "",
+      "line_url": "",
+      "youtube_iframe": ""
+    },
+    {
+      "image": "/images/section03-9.png",
+      "link": "https://l-tra.com/ad/LTRNMN9FQn",
+      "line_url": "",
+      "youtube_iframe": ""
+    },
+    {
+      "image": "/images/section11-Foot_info.jpg",
+      "link": "https://l-tra.com/ad/LTRNMN9FQn",
+      "line_url": "",
+      "youtube_iframe": ""
+    }
+  ]
+}
