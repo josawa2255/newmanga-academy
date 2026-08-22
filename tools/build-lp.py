@@ -21,6 +21,9 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 API = "https://kirinz.tokyo/modecon/wp-json/wp/v2/pages?slug=manga"
+# 漫画事例だけは共用WP(cms.contentsx.jp)から取る。管理画面の
+# 「ニューマンガアカデミーに掲載」チェックが付いた作品だけが返る。
+WORKS_API = "https://cms.contentsx.jp/wp-json/contentsx/v1/works?site=newmangaacademy"
 ROOT = Path(__file__).resolve().parent.parent
 JST = timezone(timedelta(hours=9))
 
@@ -42,7 +45,38 @@ def fetch_acf():
 
 
 WP_HOST = "kirinz.tokyo"
+CMS_HOST = "cms.contentsx.jp"
 MEDIA_EXT = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".mp4")
+
+
+def fetch_manga_works(fallback_bg=""):
+    """共用WPから漫画事例を取り、LPテンプレートが期待する形に変換する。
+
+    共用WP側には背景画像に相当するフィールドが無いため、kirinz の ACF
+    (lp03_manga_works[0].manga_bg_image) の値をセクション共通の背景として流用する。
+    """
+    req = urllib.request.Request(WORKS_API, headers={"User-Agent": "newmanga-academy-build"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        data = json.load(r)
+    works = data if isinstance(data, list) else data.get("items", [])
+
+    out = []
+    for w in works:
+        pages = [p for p in (w.get("gallery") or []) if p]
+        if not pages:
+            # ページ画像が無い作品はビューアを開けないので載せない
+            print(f"  WARN: ページ画像が無いためスキップ: {w.get('title_ja')} ({w.get('id')})",
+                  file=sys.stderr)
+            continue
+        out.append({
+            "manga_thumbnail": w.get("thumbnail") or pages[0],
+            "manga_title": w.get("title_ja") or "",
+            "manga_bg_image": fallback_bg,
+            "manga_pages": [{"manga_page_image": p} for p in pages],
+        })
+    print(f"  漫画事例: 共用WPから {len(out)}作品 "
+          f"({', '.join(w['manga_title'] or '(無題)' for w in out) or 'なし'})")
+    return out
 
 
 def local_name(url):
@@ -72,7 +106,7 @@ def localize_media(acf, images_dir, verbose=True):
             return {k: walk(v) for k, v in node.items()}
         if isinstance(node, list):
             return [walk(v) for v in node]
-        if isinstance(node, str) and node.startswith("http") and WP_HOST in node:
+        if isinstance(node, str) and node.startswith("http") and (WP_HOST in node or CMS_HOST in node):
             if node.lower().split("?")[0].endswith(MEDIA_EXT):
                 if node not in mapping:
                     mapping[node] = local_name(node)
@@ -460,9 +494,22 @@ def main():
         action="store_true",
         help="画像をリポジトリに取り込まず、WP上のURLをそのまま参照する",
     )
+    ap.add_argument(
+        "--no-cms-works",
+        action="store_true",
+        help="漫画事例を共用WPから取らず、kirinz側のACF値をそのまま使う",
+    )
     args = ap.parse_args()
 
     page, acf = fetch_acf()
+
+    # 漫画事例は共用WPを正とする。kirinz側のACF値は背景画像だけ流用する。
+    # localize_media より前に差し替えて、共用WPの画像もリポジトリに取り込む。
+    if not args.no_cms_works:
+        old = rows(acf, "lp03_manga_works")
+        bg = (old[0].get("manga_bg_image") or "") if old else ""
+        acf["lp03_manga_works"] = fetch_manga_works(fallback_bg=bg)
+
     if not args.no_localize:
         acf = localize_media(acf, ROOT / "images")
     html_out = build(acf, page)
